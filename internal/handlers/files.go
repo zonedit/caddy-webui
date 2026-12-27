@@ -31,6 +31,8 @@ func HandleGetCaddyfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleSaveCaddyfile(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPut {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
@@ -44,21 +46,10 @@ func HandleSaveCaddyfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := caddy.ValidateCaddyfile(req.Content); err != nil {
-		ErrorResponse(w, http.StatusBadRequest, 40001, "Caddyfile 语法错误: "+err.Error())
+	if _, err := caddy.Apply(req.Content); err != nil {
+		ErrorResponse(w, 500, 50001, err.Error())
 		return
 	}
-
-	if err := caddy.WriteCaddyfile(req.Content); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "保存 Caddyfile 失败")
-		return
-	}
-
-	if err := caddy.ReloadCaddy(req.Content); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "Caddy 重载失败，已自动恢复至上一个有效配置")
-		return
-	}
-
 	SuccessResponse(w, "Caddyfile 保存成功，Caddy 已重载", nil)
 }
 
@@ -68,7 +59,8 @@ func HandleFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseMultipartForm(100 << 20); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, 101<<20)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		ErrorResponse(w, http.StatusBadRequest, 40001, "解析表单数据失败")
 		return
 	}
@@ -104,26 +96,33 @@ func HandleFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	destDir := filepath.Join("/opt/caddy-webui/www", siteDomain, targetPath)
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "创建目标目录失败")
-		return
-	}
-
-	destPath := filepath.Join(destDir, header.Filename)
-	dst, err := os.Create(destPath)
+	root, err := siteRoot(site.Domain)
 	if err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "创建文件失败")
+		ErrorResponse(w, 500, 50001, "打开站点目录失败")
 		return
 	}
-	defer dst.Close()
-
+	defer root.Close()
+	dir := relative(targetPath)
+	if !validPath(dir) || !validPath(header.Filename) || header.Filename == "." || header.Size > 100<<20 {
+		ErrorResponse(w, 400, 40001, "路径无效或文件超过 100 MB")
+		return
+	}
+	if err := root.MkdirAll(dir, 0755); err != nil {
+		ErrorResponse(w, 500, 50001, "创建目录失败")
+		return
+	}
+	destPath := filepath.Join(dir, header.Filename)
+	dst, err := root.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		ErrorResponse(w, 409, 40901, "文件已存在或无法创建，请更换文件名")
+		return
+	}
 	written, err := io.Copy(dst, file)
-	if err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "文件写入失败")
+	if closeErr := dst.Close(); err != nil || closeErr != nil {
+		root.Remove(destPath)
+		ErrorResponse(w, 500, 50001, "写入失败")
 		return
 	}
-
 	config.Info("文件上传成功: %s (%d bytes)", destPath, written)
 
 	SuccessResponse(w, "文件上传成功", map[string]interface{}{

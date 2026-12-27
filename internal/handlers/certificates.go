@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -20,7 +21,7 @@ import (
 )
 
 func HandleGetCertificates(w http.ResponseWriter, r *http.Request) {
-	sites, _, err := database.ListSites(1, 1000)
+	sites, _, err := database.ListSites(1, -1)
 	if err != nil {
 		ErrorResponse(w, http.StatusInternalServerError, 50001, "获取证书列表失败")
 		return
@@ -28,7 +29,7 @@ func HandleGetCertificates(w http.ResponseWriter, r *http.Request) {
 
 	var certs []models.CertInfo
 	for _, site := range sites {
-		issuer := "Let's Encrypt"
+		issuer := "Caddy"
 		if site.CertMode == "custom" {
 			issuer = "Custom"
 		}
@@ -51,12 +52,14 @@ func HandleGetCertificates(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleRenewCertificate(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPost {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
 	}
 
-	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 4), 10, 64)
+	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 3), 10, 64)
 	if err != nil {
 		ErrorResponse(w, http.StatusBadRequest, 40001, "无效的站点 ID")
 		return
@@ -74,20 +77,22 @@ func HandleRenewCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := caddy.RestartCaddy(); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "证书续期失败: "+err.Error())
+		ErrorResponse(w, http.StatusInternalServerError, 50001, "服务重启失败: "+err.Error())
 		return
 	}
 
-	SuccessResponse(w, "证书续期请求已发送", nil)
+	SuccessResponse(w, "Caddy 已重启，自动续期由 Caddy 管理", nil)
 }
 
 func HandleUploadCertificate(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPost {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
 	}
 
-	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 4), 10, 64)
+	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 3), 10, 64)
 	if err != nil {
 		ErrorResponse(w, http.StatusBadRequest, 40001, "无效的站点 ID")
 		return
@@ -158,35 +163,11 @@ func HandleUploadCertificate(w http.ResponseWriter, r *http.Request) {
 		config.Warn("提取证书有效期失败: %v", err)
 	}
 
-	sslDir := filepath.Join("/opt/caddy-webui/ssl", site.Domain)
-	if err := os.MkdirAll(sslDir, 0700); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "创建证书目录失败")
+	if !savePair(w, site, certBytes, keyBytes, expiresAt) {
 		return
 	}
-
-	certPath := filepath.Join(sslDir, "cert.pem")
-	keyPath := filepath.Join(sslDir, "key.key")
-
-	if err := os.WriteFile(certPath, certBytes, 0600); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "保存证书文件失败")
-		return
-	}
-	if err := os.WriteFile(keyPath, keyBytes, 0600); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "保存私钥文件失败")
-		return
-	}
-
-	site.CertMode = "custom"
-	site.CertFilePath = &certPath
-	site.KeyFilePath = &keyPath
-	site.CertStatus = "valid"
-	site.CertExpiresAt = &expiresAt
-	database.UpdateSite(site)
-
-	if err := regenerateAndReload(); err != nil {
-		config.Warn("Caddyfile 重载失败: %v", err)
-	}
-
+	certPath := *site.CertFilePath
+	keyPath := *site.KeyFilePath
 	SuccessResponse(w, "证书上传成功", map[string]interface{}{
 		"cert_file_path": certPath,
 		"key_file_path":  keyPath,
@@ -195,12 +176,14 @@ func HandleUploadCertificate(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleUpdateCertificate(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPut {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
 	}
 
-	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 4), 10, 64)
+	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 3), 10, 64)
 	if err != nil {
 		ErrorResponse(w, http.StatusBadRequest, 40001, "无效的站点 ID")
 		return
@@ -222,10 +205,11 @@ func HandleUpdateCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sslDir := filepath.Join("/opt/caddy-webui/ssl", site.Domain)
-	certPath := filepath.Join(sslDir, "cert.pem")
-	keyPath := filepath.Join(sslDir, "key.key")
-
+	if site.CertFilePath == nil || site.KeyFilePath == nil {
+		ErrorResponse(w, 400, 40001, "请先上传证书")
+		return
+	}
+	certPath, keyPath := *site.CertFilePath, *site.KeyFilePath
 	var certBytes, keyBytes []byte
 
 	certFile, certHeader, errCert := r.FormFile("cert_file")
@@ -277,21 +261,10 @@ func HandleUpdateCertificate(w http.ResponseWriter, r *http.Request) {
 
 	expiresAt, _ := extractCertExpiry(certBytes)
 
-	if errCert == nil {
-		os.WriteFile(certPath, certBytes, 0600)
+	if !savePair(w, site, certBytes, keyBytes, expiresAt) {
+		return
 	}
-	if errKey == nil {
-		os.WriteFile(keyPath, keyBytes, 0600)
-	}
-
-	site.CertStatus = "valid"
-	site.CertExpiresAt = &expiresAt
-	database.UpdateSite(site)
-
-	if err := regenerateAndReload(); err != nil {
-		config.Warn("Caddyfile 重载失败: %v", err)
-	}
-
+	certPath, keyPath = *site.CertFilePath, *site.KeyFilePath
 	SuccessResponse(w, "证书更新成功", map[string]interface{}{
 		"cert_file_path": certPath,
 		"key_file_path":  keyPath,
@@ -300,12 +273,14 @@ func HandleUpdateCertificate(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleCertMode(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPut {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
 	}
 
-	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 4), 10, 64)
+	siteID, err := strconv.ParseInt(getPathParam(r.URL.Path, 3), 10, 64)
 	if err != nil {
 		ErrorResponse(w, http.StatusBadRequest, 40001, "无效的站点 ID")
 		return
@@ -341,12 +316,13 @@ func HandleCertMode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	site.CertMode = req.CertMode
-	database.UpdateSite(site)
-
-	if err := regenerateAndReload(); err != nil {
-		config.Warn("Caddyfile 重载失败: %v", err)
+	if req.CertMode == "auto" {
+		site.CertStatus = "none"
+		site.CertExpiresAt = nil
 	}
-
+	if !changeSite(w, site.Enabled, func(tx *sql.Tx) error { return database.UpdateSite(tx, site) }) {
+		return
+	}
 	modeName := "自动申请"
 	if req.CertMode == "custom" {
 		modeName = "自定义上传"
@@ -390,4 +366,33 @@ func extractCertExpiry(certPEM []byte) (string, error) {
 
 func jsonDecode(r *http.Request, v interface{}) error {
 	return json.NewDecoder(r.Body).Decode(v)
+}
+
+func savePair(w http.ResponseWriter, site *models.Site, cert, key []byte, expires string) bool {
+	base := filepath.Join("/opt/caddy-webui/ssl", site.Domain)
+	if err := os.MkdirAll(base, 0700); err != nil {
+		ErrorResponse(w, 500, 50001, "无法创建证书目录")
+		return false
+	}
+	dir, err := os.MkdirTemp(base, "pair-")
+	if err != nil {
+		ErrorResponse(w, 500, 50001, "无法创建证书版本")
+		return false
+	}
+	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.key")
+	if os.WriteFile(certPath, cert, 0600) != nil || os.WriteFile(keyPath, key, 0600) != nil {
+		os.RemoveAll(dir)
+		ErrorResponse(w, 500, 50001, "证书写入失败")
+		return false
+	}
+	site.CertMode = "custom"
+	site.CertFilePath = &certPath
+	site.KeyFilePath = &keyPath
+	site.CertStatus = "valid"
+	site.CertExpiresAt = &expires
+	if !changeSite(w, site.Enabled, func(tx *sql.Tx) error { return database.UpdateSite(tx, site) }) {
+		os.RemoveAll(dir)
+		return false
+	}
+	return true
 }

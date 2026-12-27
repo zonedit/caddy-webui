@@ -14,12 +14,12 @@ func ValidateCaddyfile(content string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, config.Cfg.Caddy.BinaryPath, "validate", "--config", "/dev/stdin")
+	cmd := exec.CommandContext(ctx, config.Cfg.Caddy.BinaryPath, "validate", "--config", "-", "--adapter", "caddyfile")
 	cmd.Stdin = bytes.NewReader([]byte(content))
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s", string(output))
+		return fmt.Errorf("%w: %s", err, output)
 	}
 
 	return nil

@@ -27,10 +27,15 @@ const api = {
             options.body = isFormData ? body : JSON.stringify(body);
         }
 
-        const resp = await fetch(API_BASE + path, options);
-        const data = await resp.json();
+        let resp, data;
+        try {
+            resp = await fetch(API_BASE + path, options);
+            data = await resp.json();
+        } catch {
+            return { code: -1, message: '无法读取服务器响应，请检查连接后重试' };
+        }
 
-        if (resp.status === 401) {
+        if (resp.status === 401 && path !== '/api/auth/login') {
             this.clearToken();
             if (window.location.hash !== '#/login') {
                 window.location.hash = '#/login';

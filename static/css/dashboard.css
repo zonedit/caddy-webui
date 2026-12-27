@@ -1,12 +1,45 @@
-.dashboard-cards {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 16px;
-    margin-bottom: 20px;
+.updated { color: #5b6b85; font-size: 13px; margin: -6px 0 20px; }
+.service {
+    background: linear-gradient(105deg, #112951, #1749a0 65%, #127ab1);
+    color: white;
+    border-radius: 16px;
+    padding: 28px;
+    position: relative;
+    overflow: hidden;
+    font-size: 22px;
+    font-weight: 600;
+    margin-bottom: 18px;
 }
-
-@media (max-width: 768px) {
-    .dashboard-cards {
-        grid-template-columns: repeat(2, 1fr);
-    }
+.service .badge { vertical-align: middle; border-radius: 20px; }
+.service a { display: inline-block; margin: 24px 16px 0 0; font-size: 14px; text-decoration: none; }
+.service a.btn { background: white; color: #184389; }
+.service a:last-child { color: white; }
+.wave {
+    position: absolute;
+    width: 65%;
+    height: 230%;
+    right: -14%;
+    top: -48%;
+    transform: rotate(-22deg);
+    background: repeating-radial-gradient(ellipse, transparent 0 8px, #7be8ff55 9px, transparent 10px);
+    pointer-events: none;
+    mask-image: linear-gradient(90deg, transparent, black);
+}
+.metrics { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#overview h3 { font-size: 15px; font-weight: 500; color: #475972; }
+#overview strong { display: block; font-size: 28px; margin: 14px 0 6px; font-variant-numeric: tabular-nums; }
+#overview small { color: #5b6b85; font-size: 13px; }
+.track { height: 7px; margin: 15px 0 10px; background: #edf1f8; border-radius: 8px; }
+.track i { display: block; height: 100%; background: #316de7; border-radius: inherit; }
+.metric:nth-child(2) i { background: #099a8c; }
+.metric:nth-child(3) i { background: #8763dd; }
+.counts { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.counts strong { color: #1d519f; }
+@media(max-width: 860px) {
+    .metrics, #overview .grid-2 { grid-template-columns: 1fr; gap: 0; }
+    .metric { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+    .metric :is(.track, small) { grid-column: 1 / -1; }
+    #overview .metric strong { margin: 0; font-size: 22px; }
+    .service { padding: 20px; }
+    .service a { margin-right: 8px; }
 }

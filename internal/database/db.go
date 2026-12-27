@@ -14,7 +14,10 @@ import (
 var DB *sql.DB
 
 func Init() error {
-	dbPath := filepath.Join("/opt/caddy-webui/data", "caddy-webui.db")
+	return Open(filepath.Join("/opt/caddy-webui/data", "caddy-webui.db"))
+}
+
+func Open(dbPath string) error {
 
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
 		return fmt.Errorf("创建数据库目录失败: %w", err)

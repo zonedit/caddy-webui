@@ -21,7 +21,7 @@ A lightweight Caddy web management panel designed for low-memory VPS (minimum 64
 
 | Component | Technology |
 |-----------|-----------|
-| Backend | Go 1.21+, native `net/http` standard library |
+| Backend | Go 1.25+, native `net/http` standard library |
 | Database | SQLite3 (embedded, CGO) |
 | Frontend | Native HTML5 + CSS3 + JavaScript (no framework) |
 | Caddy | v2, managed via Caddyfile + Admin API |
@@ -76,7 +76,7 @@ After installation, visit `http://<SERVER_IP>:8729` to set up the admin account.
 
 ### Build from Source
 
-**Prerequisites**: Go 1.21+, GCC (required for CGO)
+**Prerequisites**: Go 1.25+, GCC (required for CGO)
 
 ```bash
 git clone https://github.com/caddy-webui/caddy-webui.git

@@ -1,7 +1,7 @@
 const router = {
     routes: {},
     currentRoute: null,
-    dashboardTimer: null,
+    revision: 0,
     currentPage: null,
 
     register(path, handler) {
@@ -19,6 +19,11 @@ const router = {
     },
 
     handleRoute() {
+        this.revision++;
+        clearInterval(this.dashboardTimer);
+        this.currentPage = null;
+        document.getElementById('sidebar').classList.remove('open');
+        document.getElementById('mainContent').replaceChildren();
         const hash = window.location.hash || '#/login';
         const path = hash.substring(1);
 
@@ -45,6 +50,8 @@ const router = {
             this.currentRoute = path;
             this.updateNav(path);
             route.handler(route.params);
+        } else {
+            this.navigate("#/dashboard");
         }
     },
 

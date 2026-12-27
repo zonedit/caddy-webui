@@ -7,15 +7,19 @@ import (
 	"strconv"
 	"strings"
 
+	"database/sql"
+	"fmt"
 	"github.com/caddy-webui/caddy-webui/internal/caddy"
-	"github.com/caddy-webui/caddy-webui/internal/config"
 	"github.com/caddy-webui/caddy-webui/internal/database"
 	"github.com/caddy-webui/caddy-webui/internal/models"
+	"sync"
 )
 
 var domainRegex = regexp.MustCompile(`^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$`)
 
 func HandleCreateSite(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPost {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
@@ -70,17 +74,17 @@ func HandleCreateSite(w http.ResponseWriter, r *http.Request) {
 		CertStatus:  "none",
 	}
 
-	if err := database.CreateSite(site); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "创建站点失败")
+	if _, err := caddy.ValidateProxy(*site); err != nil {
+		ErrorResponse(w, 400, 40001, err.Error())
 		return
 	}
-
-	if site.Enabled {
-		if err := regenerateAndReload(); err != nil {
-			config.Warn("Caddyfile 重载失败: %v", err)
-		}
+	if site.CertMode != "auto" && site.CertMode != "custom" {
+		ErrorResponse(w, 400, 40001, "证书模式无效")
+		return
 	}
-
+	if !changeSite(w, site.Enabled, func(tx *sql.Tx) error { return database.CreateSite(tx, site) }) {
+		return
+	}
 	SuccessResponse(w, "站点创建成功", map[string]interface{}{
 		"id":     site.ID,
 		"domain": site.Domain,
@@ -113,6 +117,8 @@ func HandleGetSite(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleUpdateSite(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPut {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
@@ -157,11 +163,16 @@ func HandleUpdateSite(w http.ResponseWriter, r *http.Request) {
 		site.ProxyTarget = *req.ProxyTarget
 	}
 
+	wasEnabled := site.Enabled
 	if req.Enabled != nil {
 		site.Enabled = *req.Enabled
 	}
 
 	if req.CertMode != nil {
+		if *req.CertMode != site.CertMode && *req.CertMode == "auto" {
+			site.CertStatus = "none"
+			site.CertExpiresAt = nil
+		}
 		site.CertMode = *req.CertMode
 	}
 
@@ -170,19 +181,23 @@ func HandleUpdateSite(w http.ResponseWriter, r *http.Request) {
 		site.ProxyConfig = string(data)
 	}
 
-	if err := database.UpdateSite(site); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "更新站点失败")
+	if _, err := caddy.ValidateProxy(*site); err != nil {
+		ErrorResponse(w, 400, 40001, err.Error())
 		return
 	}
-
-	if err := regenerateAndReload(); err != nil {
-		config.Warn("Caddyfile 重载失败: %v", err)
+	if site.CertMode != "auto" && site.CertMode != "custom" {
+		ErrorResponse(w, 400, 40001, "证书模式无效")
+		return
 	}
-
+	if !changeSite(w, wasEnabled || site.Enabled, func(tx *sql.Tx) error { return database.UpdateSite(tx, site) }) {
+		return
+	}
 	SuccessResponse(w, "站点更新成功", nil)
 }
 
 func HandleDeleteSite(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodDelete {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
@@ -200,25 +215,21 @@ func HandleDeleteSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := database.DeleteSite(id); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "删除站点失败")
+	if !changeSite(w, site.Enabled, func(tx *sql.Tx) error { return database.DeleteSite(tx, id) }) {
 		return
 	}
-
-	if err := regenerateAndReload(); err != nil {
-		config.Warn("Caddyfile 重载失败: %v", err)
-	}
-
 	SuccessResponse(w, "站点删除成功", nil)
 }
 
 func HandleToggleSite(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPut {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
 	}
 
-	id, err := strconv.ParseInt(getPathParam(r.URL.Path, 4), 10, 64)
+	id, err := strconv.ParseInt(getPathParam(r.URL.Path, 3), 10, 64)
 	if err != nil {
 		ErrorResponse(w, http.StatusBadRequest, 40001, "无效的站点 ID")
 		return
@@ -236,29 +247,54 @@ func HandleToggleSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := database.ToggleSiteEnabled(id, req.Enabled); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "切换站点状态失败")
+	if !changeSite(w, true, func(tx *sql.Tx) error { return database.ToggleSiteEnabled(tx, id, req.Enabled) }) {
 		return
 	}
-
-	if err := regenerateAndReload(); err != nil {
-		config.Warn("Caddyfile 重载失败: %v", err)
-	}
-
 	SuccessResponse(w, "站点状态已更新", nil)
 }
 
-func regenerateAndReload() error {
-	content, err := caddy.GenerateCaddyfile()
+var changeMu sync.Mutex
+
+func changeSite(w http.ResponseWriter, reload bool, mutate func(*sql.Tx) error) bool {
+	err := applyChange(reload, mutate)
+	if err != nil {
+		ErrorResponse(w, 500, 50001, err.Error())
+		return false
+	}
+	return true
+}
+
+func applyChange(reload bool, mutate func(*sql.Tx) error) error {
+	tx, err := database.DB.Begin()
 	if err != nil {
 		return err
 	}
-
-	if err := caddy.WriteCaddyfile(content); err != nil {
+	defer tx.Rollback()
+	if err = mutate(tx); err != nil {
 		return err
 	}
-
-	return caddy.ReloadCaddy(content)
+	if !reload {
+		return tx.Commit()
+	}
+	sites, err := database.ListEnabledSites(tx)
+	if err != nil {
+		return err
+	}
+	content, err := caddy.GenerateCaddyfile(sites)
+	if err != nil {
+		return err
+	}
+	undo, err := caddy.Apply(content)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		if restore := undo(); restore != nil {
+			return fmt.Errorf("提交失败 %v，恢复失败 %w", err, restore)
+		}
+		return err
+	}
+	return nil
 }
 
 func getPathParam(path string, pos int) string {

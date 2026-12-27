@@ -1,9 +1,9 @@
-(async function() {
-    const mc = document.getElementById('mainContent');
+export default async function render(mc, active) {
 
     const resp = await api.getSettings();
-    if (router.currentPage !== 'settings') return;
-    const s = resp.code === 0 ? resp.data : {};
+    if (!active()) return;
+    if (resp.code !== 0) throw new Error(resp.message);
+    const s = resp.data;
 
     mc.innerHTML = `
         <h2 class="page-title">全局设置</h2>
@@ -115,4 +115,4 @@
             msgEl.style.display = 'block';
         });
     });
-})();
+}

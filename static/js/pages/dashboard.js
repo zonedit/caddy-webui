@@ -1,67 +1,83 @@
-(async function() {
-    const mc = document.getElementById('mainContent');
+const historySamples = [];
+window.addEventListener('sessionEnd', () => historySamples.length = 0);
 
-    async function loadDashboard() {
-        // 如果已切换到其他页面，不再更新内容
-        if (router.currentPage !== 'dashboard') return;
+export default async function render(mc, active) {
+    mc.innerHTML = `
+        <div class="toolbar">
+            <h2 class="page-title">仪表盘</h2>
+            <button class="btn" id="refresh">↻ 刷新</button>
+        </div>
+        <div role="status">正在加载…</div>
+        <div id="overview"></div>`;
+    const refresh = mc.querySelector('#refresh');
+    const notice = mc.querySelector('[role=status]');
+    const overview = mc.querySelector('#overview');
+
+    function metric(label, value, details, field) {
+        const available = Number.isFinite(value);
+        return `<section class="card metric">
+            <h3>${label}</h3>
+            <strong>${available ? value.toFixed(1) + '%' : '—'}</strong>
+            <div class="track"><i style="width:${available ? Math.min(100, Math.max(0, value)) : 0}%"></i></div>
+            <small>${available ? details : '暂无数据'}</small>
+            <svg class="trend" role="img" aria-label="最近 30 次采样，范围 0 到 100%" viewBox="0 0 290 104" preserveAspectRatio="none">
+                <path fill="none" stroke="#4987e9" stroke-width="3" d="${historySamples.map((sample, i) => {
+                    if (!Number.isFinite(sample[field])) return '';
+                    const cmd = Number.isFinite(historySamples[i-1]?.[field]) ? 'L' : 'M';
+                    return cmd + (i * 10) + ' ' + (102 - sample[field]);
+                }).join(' ')}"/>
+                ${historySamples.map((sample,i) => Number.isFinite(sample[field]) ?
+                    `<circle cx="${i*10+2}" cy="${102-sample[field]}" r="3" fill="#4987e9"/>` : '').join('')}
+            </svg>
+        </section>`;
+    }
+
+    function stats(title, counts) {
+        return `<section class="card"><h3>${title}</h3><div class="counts">
+            ${Object.entries(counts).map(([label, n]) =>
+                `<div><strong>${n ?? 0}</strong><small>${label}</small></div>`).join('')}
+        </div></section>`;
+    }
+
+    async function update() {
+        if (!active() || refresh.disabled) return;
+        refresh.disabled = true;
         try {
             const resp = await api.getDashboard();
-            if (resp.code !== 0) return;
-            // 再次检查，因为 API 调用是异步的
-            if (router.currentPage !== 'dashboard') return;
-            const d = resp.data;
-
-            mc.innerHTML = `
-                <h2 class="page-title">仪表盘</h2>
-                <div class="grid-4" style="margin-bottom:20px;">
-                    <div class="card">
-                        <div class="card-title">CPU 使用率</div>
-                        <div class="card-value">${d.system.cpu_usage !== null ? d.system.cpu_usage.toFixed(1) + '%' : 'N/A'}</div>
-                    </div>
-                    <div class="card">
-                        <div class="card-title">内存使用率</div>
-                        <div class="card-value">${d.system.memory_usage !== null ? d.system.memory_usage.toFixed(1) + '%' : 'N/A'}</div>
-                        <div style="font-size:12px;color:#95a5a6;margin-top:4px;">
-                            ${d.system.memory_used_mb !== null ? d.system.memory_used_mb.toFixed(0) + ' / ' + d.system.memory_total_mb.toFixed(0) + ' MB' : ''}
-                        </div>
-                    </div>
-                    <div class="card">
-                        <div class="card-title">磁盘使用率</div>
-                        <div class="card-value">${d.system.disk_usage !== null ? d.system.disk_usage.toFixed(1) + '%' : 'N/A'}</div>
-                        <div style="font-size:12px;color:#95a5a6;margin-top:4px;">
-                            ${d.system.disk_used_gb !== null ? d.system.disk_used_gb.toFixed(1) + ' / ' + d.system.disk_total_gb.toFixed(1) + ' GB' : ''}
-                        </div>
-                    </div>
-                    <div class="card">
-                        <div class="card-title">Caddy 状态</div>
-                        <div class="card-value status-${d.caddy.status}">${d.caddy.status === 'running' ? '运行中' : d.caddy.status === 'stopped' ? '已停止' : '未知'}</div>
-                        <div style="font-size:12px;color:#95a5a6;margin-top:4px;">v${d.caddy.version}</div>
-                    </div>
+            if (!active()) return;
+            if (resp.code !== 0) throw new Error(resp.message);
+            const { system: s, caddy, sites, certificates: cert } = resp.data;
+            const capacity = (used, total, unit) => used == null || total == null ? '' :
+                `${used.toFixed(1)} / ${total.toFixed(1)} ${unit}`;
+            historySamples.push(s);
+            if (historySamples.length > 30) historySamples.shift();
+            overview.innerHTML = `
+                <section class="service">
+                    <div>Caddy ${escapeHtml(caddy.version || '')}　${statusBadge(caddy.status)}</div>
+                    <div class="wave" aria-hidden="true"></div>
+                    <a href="#/sites/new" class="btn">＋ 新增站点</a>
+                    <a href="#/settings">服务控制 →</a>
+                </section>
+                <div class="metrics">
+                    ${metric('CPU 使用率', s.cpu_usage, '处理器负载', 'cpu_usage')}
+                    ${metric('内存使用率', s.memory_usage, capacity(s.memory_used_mb, s.memory_total_mb, 'MB'), 'memory_usage')}
+                    ${metric('磁盘使用率', s.disk_usage, capacity(s.disk_used_gb, s.disk_total_gb, 'GB'), 'disk_usage')}
                 </div>
                 <div class="grid-2">
-                    <div class="card">
-                        <div class="card-title">站点统计</div>
-                        <div style="display:flex;gap:20px;margin-top:8px;">
-                            <div><span style="font-size:24px;font-weight:600;">${d.sites.total}</span><br><span style="font-size:12px;color:#95a5a6;">总数</span></div>
-                            <div><span style="font-size:24px;font-weight:600;color:#27ae60;">${d.sites.enabled}</span><br><span style="font-size:12px;color:#95a5a6;">启用</span></div>
-                            <div><span style="font-size:24px;font-weight:600;color:#e74c3c;">${d.sites.disabled}</span><br><span style="font-size:12px;color:#95a5a6;">禁用</span></div>
-                        </div>
-                    </div>
-                    <div class="card">
-                        <div class="card-title">证书概览</div>
-                        <div style="display:flex;gap:20px;margin-top:8px;">
-                            <div><span style="font-size:24px;font-weight:600;color:#27ae60;">${d.certificates.valid}</span><br><span style="font-size:12px;color:#95a5a6;">有效</span></div>
-                            <div><span style="font-size:24px;font-weight:600;color:#f39c12;">${d.certificates.expiring_soon}</span><br><span style="font-size:12px;color:#95a5a6;">即将过期</span></div>
-                            <div><span style="font-size:24px;font-weight:600;color:#e74c3c;">${d.certificates.expired}</span><br><span style="font-size:12px;color:#95a5a6;">已过期</span></div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        } catch (e) {
-            console.error('仪表盘加载失败:', e);
+                    ${stats('站点统计', {总数: sites.total, 已启用: sites.enabled, 已禁用: sites.disabled})}
+                    ${stats('证书概览', {有效: cert.valid, 即将过期: cert.expiring_soon, 已过期: cert.expired, 未知: cert.unknown})}
+                </div>`;
+            notice.className = 'updated';
+            notice.textContent = '更新于 ' + new Date().toLocaleTimeString() + ' · 每 30 秒刷新 · 最近 30 次采样';
+        } catch (error) {
+            notice.className = 'error-msg';
+            notice.textContent = error.message;
+        } finally {
+            refresh.disabled = false;
         }
     }
 
-    await loadDashboard();
-    router.dashboardTimer = setInterval(loadDashboard, 30000);
-})();
+    refresh.onclick = update;
+    router.dashboardTimer = setInterval(update, 30000);
+    await update();
+}

@@ -17,6 +17,8 @@ func HandleCaddyStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleCaddyStart(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPost {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
@@ -37,6 +39,8 @@ func HandleCaddyStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleCaddyStop(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPost {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
@@ -57,6 +61,8 @@ func HandleCaddyStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleCaddyRestart(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPost {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
@@ -71,26 +77,20 @@ func HandleCaddyRestart(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleCaddyReload(w http.ResponseWriter, r *http.Request) {
+	changeMu.Lock()
+	defer changeMu.Unlock()
 	if r.Method != http.MethodPost {
 		ErrorResponse(w, http.StatusMethodNotAllowed, 40001, "方法不允许")
 		return
 	}
 
-	content, err := caddy.GenerateCaddyfile()
+	content, err := caddy.ReadCaddyfile()
+	if err == nil {
+		err = caddy.ReloadCaddy(content)
+	}
 	if err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "生成 Caddyfile 失败")
+		ErrorResponse(w, 500, 50001, err.Error())
 		return
 	}
-
-	if err := caddy.WriteCaddyfile(content); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "写入 Caddyfile 失败")
-		return
-	}
-
-	if err := caddy.ReloadCaddy(content); err != nil {
-		ErrorResponse(w, http.StatusInternalServerError, 50001, "Caddy 重载失败，已恢复原配置")
-		return
-	}
-
 	SuccessResponse(w, "Caddy 配置重载成功", nil)
 }

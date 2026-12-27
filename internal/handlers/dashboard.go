@@ -53,7 +53,7 @@ func HandleGetSites(w http.ResponseWriter, r *http.Request) {
 		pageSize = 20
 	}
 
-	sites, total, err := database.ListSites(page, pageSize)
+	sites, total, err := database.SearchSites(page, pageSize, r.URL.Query().Get("q"), r.URL.Query().Get("enabled"))
 	if err != nil {
 		ErrorResponse(w, http.StatusInternalServerError, 50001, "获取站点列表失败")
 		return

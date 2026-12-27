@@ -86,6 +86,8 @@ func registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/settings", handleSettingsRouter)
 
 	mux.HandleFunc("/api/files/caddyfile", handleCaddyfileRouter)
+	mux.HandleFunc("/api/files/entries", handlers.HandleEntries)
+	mux.HandleFunc("/api/caddy/logs", handlers.HandleLogs)
 	mux.HandleFunc("/api/files/upload", handlers.HandleFileUpload)
 }
 

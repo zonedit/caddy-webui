@@ -1,5 +1,4 @@
-(async function() {
-    const mc = document.getElementById('mainContent');
+export default async function render(mc, active) {
     const hash = window.location.hash;
     const isEdit = hash.includes('/edit');
     const isNew = hash.includes('/new');
@@ -10,8 +9,11 @@
         const parts = hash.split('/');
         siteId = parts[parts.length - 2];
         const resp = await api.getSite(siteId);
-        if (router.currentPage !== 'site-edit') return;
-        if (resp.code === 0) site = resp.data;
+        if (!active()) return;
+        if (resp.code !== 0) throw new Error(resp.message);
+        site = resp.data;
+        if (typeof site.proxy_config === 'string')
+            site.proxy_config = JSON.parse(site.proxy_config || '{}');
     }
 
     const d = site || { domain: '', proxy_target: '', cert_mode: 'auto', proxy_config: { routes: [], websocket: false } };
@@ -39,7 +41,8 @@
                     <label><input type="radio" name="certMode" value="custom" ${d.cert_mode === 'custom' ? 'checked' : ''}> 自定义上传</label>
                 </div>
                 <div id="certCustomArea" style="display:${d.cert_mode === 'custom' ? 'block' : 'none'};">
-                    <div class="cert-upload-area">
+                    <p ${isEdit ? "hidden" : ""}>站点将以禁用状态创建，请上传证书后在站点列表启用。</p>
+                    <div class="cert-upload-area" ${isNew ? "hidden" : ""}>
                         <div class="form-group">
                             <label>证书文件（.pem/.crt）</label>
                             <input type="file" id="certFile" accept=".pem,.crt">
@@ -60,7 +63,7 @@
                     ${isEdit && d.cert_status !== 'none' ? `
                     <div class="cert-info">
                         证书状态：${statusBadge(d.cert_status)} 有效期至 ${formatDate(d.cert_expires_at)}
-                        ${d.cert_mode === 'auto' ? '<button class="btn btn-sm btn-warning" id="renewCertBtn" style="margin-left:12px;">续期证书</button>' : ''}
+                        ${d.cert_mode === 'auto' ? '<button class="btn btn-sm btn-warning" id="renewCertBtn" style="margin-left:12px;">重启服务检查证书</button>' : ''}
                     </div>` : '<p style="color:#95a5a6;font-size:13px;">启用站点后，Caddy 将自动申请 SSL 证书</p>'}
                 </div>
             </div>
@@ -72,7 +75,7 @@
         </div>
     `;
 
-    let routes = (d.proxy_config && d.proxy_config.routes) || [];
+    const routes = d.proxy_config?.routes || [];
     renderRoutes();
 
     function renderRoutes() {
@@ -81,20 +84,44 @@
             <div class="route-item">
                 <div class="route-header">
                     <span>路由 #${i + 1}</span>
-                    <button class="btn btn-sm btn-danger" onclick="removeRoute(${i})">删除</button>
+                    <button class="btn btn-sm btn-danger" data-remove>删除</button>
                 </div>
-                <div class="form-group"><label>路径</label><input type="text" value="${escapeHtml(r.path || '')}" onchange="routes[${i}].path=this.value" placeholder="/api/*"></div>
-                <div class="form-group"><label>后端地址（多个用空格分隔）</label><input type="text" value="${(r.backends || []).join(' ')}" onchange="routes[${i}].backends=this.value.split(' ').filter(Boolean)" placeholder="http://127.0.0.1:3000"></div>
+                <div class="form-group"><label>路径</label><input type="text" value="${escapeHtml(r.path || '')}" placeholder="/api/*"></div>
+                <div class="form-group"><label>后端地址（多个用空格分隔）</label><input type="text" value="${escapeHtml((r.backends || []).join(' '))}" placeholder="http://127.0.0.1:3000"></div>
+                <div class="form-group"><label>上游请求头（每行一个，名称: 值）</label>
+                    <textarea rows="3" placeholder="X-Source: webui">${escapeHtml(Object.entries(r.headers || {}).map(([k,v]) => k + ': ' + v).join('\n'))}</textarea>
+                </div>
             </div>
         `).join('');
+        container.querySelectorAll('.route-item').forEach((row, i) => {
+            const [path, targets] = row.querySelectorAll('input');
+            const headers = row.querySelector('textarea');
+            headers.oninput = () => {
+                const values = Object.create(null);
+                headers.setCustomValidity('');
+                for (const line of headers.value.split('\n')) {
+                    if (!line.trim()) continue;
+                    const pos = line.indexOf(':');
+                    const key = line.slice(0, pos).trim();
+                    if (pos < 1 || !/^[a-z0-9_-]+$/i.test(key) || Object.keys(values).some(k => k.toLowerCase() === key.toLowerCase())) {
+                        headers.setCustomValidity('请检查请求头格式，名称不能重复');
+                        return;
+                    }
+                    values[key] = line.slice(pos + 1).trim();
+                }
+                routes[i].headers = values;
+            };
+            path.oninput = () => routes[i].path = path.value.trim();
+            targets.oninput = () => routes[i].backends = targets.value.split(/\s+/).filter(Boolean);
+            row.querySelector('[data-remove]').onclick = () => {
+                routes.splice(i, 1);
+                renderRoutes();
+            };
+        });
     }
 
-    window.removeRoute = function(i) {
-        routes.splice(i, 1);
-        renderRoutes();
-    };
-
     document.getElementById('addRouteBtn').addEventListener('click', () => {
+        if ([...mc.querySelectorAll('textarea')].some(el => !el.reportValidity())) return;
         routes.push({ path: '', backends: [], headers: {} });
         renderRoutes();
     });
@@ -110,8 +137,9 @@
         const renewBtn = document.getElementById('renewCertBtn');
         if (renewBtn) {
             renewBtn.addEventListener('click', async () => {
+                if (!confirm('此操作将重启整个 Caddy 服务，不保证立即续期，继续吗？')) return;
                 const resp = await api.renewCert(siteId);
-                alert(resp.code === 0 ? '续期请求已发送' : resp.message);
+                alert(resp.code === 0 ? '服务已重启，证书由 Caddy 自动续期' : resp.message);
             });
         }
 
@@ -128,16 +156,23 @@
     }
 
     document.getElementById('saveSiteBtn').addEventListener('click', async () => {
+        if ([...mc.querySelectorAll('textarea')].some(el => !el.reportValidity())) return;
+        const mode = mc.querySelector('input[name="certMode"]:checked').value;
         const data = {
             domain: document.getElementById('siteDomain').value.trim(),
             proxy_target: document.getElementById('siteProxyTarget').value.trim(),
-            cert_mode: document.querySelector('input[name="certMode"]:checked').value,
-            enabled: true,
-            proxy_config: { routes: routes, websocket: false }
+            cert_mode: mode,
+            ...(isNew ? { enabled: mode !== 'custom' } : {}),
+            proxy_config: { ...d.proxy_config, routes }
         };
 
         if (!data.domain) {
             alert('域名不能为空');
+            return;
+        }
+
+        if (routes.some(route => !route.path?.trim() || !route.backends?.length)) {
+            alert('请填写每条路由的路径和后端地址');
             return;
         }
 
@@ -149,9 +184,9 @@
         }
 
         if (resp.code === 0) {
-            router.navigate('#/sites');
+            if (active()) router.navigate(isNew && data.cert_mode === 'custom' ? '#/sites/' + resp.data.id + '/edit' : '#/sites');
         } else {
             alert(resp.message);
         }
     });
-})();
+}

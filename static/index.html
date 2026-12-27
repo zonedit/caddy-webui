@@ -13,24 +13,27 @@
     <link rel="stylesheet" href="/css/settings.css">
 </head>
 <body>
-    <div id="app">
+    <div id="app" style="display:none">
         <header class="header">
             <div class="header-left">
-                <button class="menu-toggle" id="menuToggle">&#9776;</button>
+                <button class="menu-toggle" aria-label="切换导航" id="menuToggle">&#9776;</button>
                 <h1 class="logo">Caddy WebUI</h1>
             </div>
             <div class="header-right">
+                <button id="theme" class="btn btn-sm">深色</button>
                 <span id="headerUsername"></span>
                 <button class="btn btn-sm btn-danger" id="logoutBtn">退出</button>
             </div>
         </header>
         <div class="layout">
             <nav class="sidebar" id="sidebar">
-                <a href="#/dashboard" class="nav-item active" data-page="dashboard">仪表盘</a>
-                <a href="#/sites" class="nav-item" data-page="sites">站点管理</a>
-                <a href="#/caddyfile" class="nav-item" data-page="caddyfile">Caddyfile</a>
-                <a href="#/files" class="nav-item" data-page="files">文件管理</a>
-                <a href="#/settings" class="nav-item" data-page="settings">全局设置</a>
+                <a href="#/dashboard" class="nav-item active" data-page="dashboard"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>仪表盘</a>
+                <a href="#/sites" class="nav-item" data-page="sites"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18"/></svg>站点管理</a>
+                <a href="#/caddyfile" class="nav-item" data-page="caddyfile"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></svg>Caddyfile</a>
+                <a href="#/files" class="nav-item" data-page="files"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2 5h8l3 3h9v12H2z M2 11h20"/></svg>文件管理</a>
+                <a href="#/settings" class="nav-item" data-page="settings"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z"/></svg>全局设置</a>
+                <a href="#/certificates" class="nav-item" data-page="certificates"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6"/></svg>证书管理</a>
+                <a href="#/logs" class="nav-item" data-page="logs"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 3h18v18H3z M7 8l4 4-4 4m5 0h5"/></svg>运行日志</a>
             </nav>
             <main class="main-content" id="mainContent">
             </main>
@@ -40,6 +43,7 @@
     <div id="loginPage" style="display:none;">
         <div class="login-container">
             <h2>Caddy WebUI</h2>
+            <p>登录服务器管理面板</p>
             <div id="loginError" class="error-msg" style="display:none;"></div>
             <input type="text" id="loginUsername" placeholder="用户名" autocomplete="username">
             <input type="password" id="loginPassword" placeholder="密码" autocomplete="current-password">

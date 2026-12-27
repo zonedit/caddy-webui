@@ -1,12 +1,13 @@
-(async function() {
-    const mc = document.getElementById('mainContent');
+export default async function render(mc, active) {
 
     const resp = await api.getCaddyfile();
-    if (router.currentPage !== 'caddyfile') return;
-    const content = resp.code === 0 ? (resp.data.content || '') : '';
+    if (!active()) return;
+    if (resp.code !== 0) throw new Error(resp.message);
+    const content = resp.data.content || '';
 
     mc.innerHTML = `
         <h2 class="page-title">Caddyfile 编辑器</h2>
+        <p class="updated">站点或证书变更可能重新生成整个 Caddyfile。请另行保留手动添加的配置。</p>
         <div class="card">
             <textarea class="caddyfile-editor" id="caddyfileContent" spellcheck="false">${escapeHtml(content)}</textarea>
             <div style="margin-top:12px;">
@@ -17,26 +18,33 @@
         </div>
     `;
 
-    document.getElementById('saveCaddyfileBtn').addEventListener('click', async () => {
-        const content = document.getElementById('caddyfileContent').value;
-        const msgEl = document.getElementById('caddyfileMsg');
+    const editor = mc.querySelector('#caddyfileContent');
+    const message = mc.querySelector('#caddyfileMsg');
+    const save = mc.querySelector('#saveCaddyfileBtn');
+    const reload = mc.querySelector('#reloadCaddyfileBtn');
+    let original = content;
 
-        const resp = await api.saveCaddyfile(content);
-        if (resp.code === 0) {
-            msgEl.className = 'success-msg';
-            msgEl.textContent = 'Caddyfile 保存成功，Caddy 已重载';
-        } else {
-            msgEl.className = 'error-msg';
-            msgEl.textContent = resp.message;
+    async function sync(saving) {
+        if (!saving && editor.value !== original && !confirm('重新读取将丢弃未保存的修改，继续吗？')) return;
+        save.disabled = reload.disabled = editor.readOnly = true;
+        message.style.display = 'none';
+        try {
+            const result = saving ? await api.saveCaddyfile(editor.value) : await api.getCaddyfile();
+            if (!active()) return;
+            if (result.code !== 0) throw new Error(result.message);
+            if (!saving) editor.value = result.data.content || '';
+            original = editor.value;
+            message.className = 'success-msg';
+            message.textContent = saving ? 'Caddyfile 保存成功，Caddy 已重载' : '已读取最新配置';
+        } catch (error) {
+            message.className = 'error-msg';
+            message.textContent = error.message;
+        } finally {
+            message.style.display = 'block';
+            save.disabled = reload.disabled = editor.readOnly = false;
         }
-        msgEl.style.display = 'block';
-        setTimeout(() => { msgEl.style.display = 'none'; }, 5000);
-    });
+    }
 
-    document.getElementById('reloadCaddyfileBtn').addEventListener('click', async () => {
-        const resp = await api.getCaddyfile();
-        if (resp.code === 0) {
-            document.getElementById('caddyfileContent').value = resp.data.content || '';
-        }
-    });
-})();
+    save.onclick = () => sync(true);
+    reload.onclick = () => sync(false);
+}

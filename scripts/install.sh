@@ -181,9 +181,9 @@ deploy_binary() {
     fi
 
     # 检查 Go 是否可用，不可用则安装官方版本
-    if ! command -v go &> /dev/null; then
+    if ! command -v go &> /dev/null || ! go version | grep -Eq "go1\.(2[5-9]|[3-9][0-9])([. ]|$)"; then
         info "安装官方 Go 环境..."
-        local GO_VERSION="1.21.13"
+        local GO_VERSION="1.27.5"
         local GO_ARCH="$(uname -m)"
         case "$GO_ARCH" in
             x86_64)  GO_ARCH="amd64" ;;
@@ -192,13 +192,13 @@ deploy_binary() {
         esac
 
         wget -q "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -O /tmp/go.tar.gz
-        rm -rf /usr/local/go
-        tar -C /usr/local -xzf /tmp/go.tar.gz
+        mkdir -p /opt/caddy-webui/toolchain
+        tar -C /opt/caddy-webui/toolchain -xzf /tmp/go.tar.gz
         rm -f /tmp/go.tar.gz
-        export PATH="/usr/local/go/bin:$PATH"
+        export PATH="/opt/caddy-webui/toolchain/go/bin:$PATH"
 
         if ! command -v go &> /dev/null; then
-            error "Go 环境安装失败，请手动安装 Go 1.21+ 后重新运行"
+            error "Go 环境安装失败，请手动安装 Go 1.25+ 后重新运行"
         fi
     fi
 

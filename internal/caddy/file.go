@@ -1,81 +1,82 @@
 package caddy
 
 import (
-	"io"
-	"os"
-
+	"errors"
+	"fmt"
 	"github.com/caddy-webui/caddy-webui/internal/config"
+	"os"
+	"path/filepath"
 )
 
 func ReadCaddyfile() (string, error) {
-	path := config.Cfg.Caddy.ConfigPath
-	data, err := os.ReadFile(path)
+	b, err := os.ReadFile(config.Cfg.Caddy.ConfigPath)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return string(b), err
+}
+
+func replaceFile(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".caddy-*")
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// Apply is serialized by the caller. The undo function compensates a failed DB commit.
+func Apply(content string) (func() error, error) {
+	if err := ValidateCaddyfile(content); err != nil {
+		return nil, fmt.Errorf("配置校验失败: %w", err)
+	}
+	path := config.Cfg.Caddy.ConfigPath
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return nil, err
+	}
+	old, err := os.ReadFile(path)
+	missing := os.IsNotExist(err)
+	if err != nil && !missing {
+		return nil, err
+	}
+	mode := os.FileMode(0644)
+	if !missing {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
 		}
-		return "", err
-	}
-	return string(data), nil
-}
-
-func WriteCaddyfile(content string) error {
-	path := config.Cfg.Caddy.ConfigPath
-
-	if err := os.MkdirAll(configPath(), 0755); err != nil {
-		return err
-	}
-
-	if _, err := os.Stat(path); err == nil {
-		if err := backupCaddyfile(path); err != nil {
-			return err
+		mode = info.Mode().Perm()
+		if err := replaceFile(path+".bak", old, 0600); err != nil {
+			return nil, err
 		}
 	}
-
-	return os.WriteFile(path, []byte(content), 0644)
-}
-
-func RollbackCaddyfile() error {
-	path := config.Cfg.Caddy.ConfigPath
-	bakPath := path + ".bak"
-
-	if _, err := os.Stat(bakPath); err != nil {
-		return err
+	if err := replaceFile(path, []byte(content), mode); err != nil {
+		return nil, err
 	}
-
-	src, err := os.Open(bakPath)
-	if err != nil {
-		return err
+	restore := func() error {
+		if missing {
+			return os.Remove(path)
+		}
+		return replaceFile(path, old, mode)
 	}
-	defer src.Close()
-
-	dst, err := os.Create(path)
-	if err != nil {
-		return err
+	if err := ReloadCaddy(content); err != nil {
+		if rb := restore(); rb != nil {
+			return nil, errors.Join(err, fmt.Errorf("配置文件恢复失败: %w", rb))
+		}
+		return nil, err
 	}
-	defer dst.Close()
-
-	_, err = io.Copy(dst, src)
-	return err
-}
-
-func backupCaddyfile(path string) error {
-	src, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-
-	dst, err := os.Create(path + ".bak")
-	if err != nil {
-		return err
-	}
-	defer dst.Close()
-
-	_, err = io.Copy(dst, src)
-	return err
-}
-
-func configPath() string {
-	return config.Cfg.Caddy.ConfigPath[:len(config.Cfg.Caddy.ConfigPath)-len("/Caddyfile")]
+	return func() error { return errors.Join(restore(), ReloadCaddy(string(old))) }, nil
 }

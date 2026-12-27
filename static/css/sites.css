@@ -1,4 +1,10 @@
-.site-list-actions {
-    display: flex;
-    gap: 6px;
-}
+.site-list-actions, .pagination { display: flex; gap: 8px; white-space: nowrap; }
+.pagination { justify-content: center; align-items: center; color: #536782; font-size: 13px; }
+.site-table { padding: 0; overflow-x: auto; }
+.site-table th, .site-table td { padding: 15px; white-space: nowrap; }
+.site-table th { color: #526380; }
+.site-table tr:hover { background: #f7faff; }
+.site-table td:first-child { font-weight: 600; }
+.site-table .btn-warning { background: #fff4d6; color: #895212; }
+.site-table .btn-primary { background: #eaf1ff; color: #1a50bb; }
+.site-table .btn-success { background: #def8ee; color: #126c51; }

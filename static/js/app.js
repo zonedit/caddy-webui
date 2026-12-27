@@ -7,6 +7,7 @@
 
     document.getElementById('logoutBtn').addEventListener('click', () => {
         api.clearToken();
+        window.dispatchEvent(new Event('sessionEnd'));
         router.navigate('#/login');
     });
 
@@ -25,6 +26,9 @@
             const resp = await api.login({ username, password });
             if (resp.code === 0) {
                 api.setToken(resp.data.token);
+                document.getElementById('headerUsername').textContent = username;
+                document.getElementById('loginPassword').value = '';
+                errorEl.style.display = 'none';
                 router.navigate('#/dashboard');
             } else {
                 errorEl.textContent = resp.message;
@@ -68,22 +72,32 @@
         }
     });
 
-    let _currentPage = null;
-
-    function loadPage(name) {
-        if (router.dashboardTimer) {
-            clearInterval(router.dashboardTimer);
-            router.dashboardTimer = null;
-        }
-        // 标记当前页面，用于异步操作检查
-        _currentPage = name;
+    async function loadPage(name) {
         router.currentPage = name;
-        const script = document.createElement('script');
-        script.src = '/js/pages/' + name + '.js';
-        script.onload = () => script.remove();
-        document.head.appendChild(script);
+        const revision = router.revision;
+        const active = () => router.revision === revision;
+        mainContent.textContent = '正在加载…';
+        try {
+            const page = await import('./pages/' + name + '.js');
+            if (active()) await page.default(mainContent, active);
+        } catch (error) {
+            if (active()) showLoadError(mainContent, error.message);
+        }
     }
 
+    const theme = document.getElementById('theme');
+    function applyTheme(dark) {
+        document.documentElement.classList.toggle('dark', dark);
+        theme.textContent = dark ? '浅色' : '深色';
+    }
+    applyTheme(localStorage.getItem('theme') === 'dark');
+    theme.onclick = () => {
+        const dark = !document.documentElement.classList.contains('dark');
+        localStorage.setItem('theme', dark ? 'dark' : 'light');
+        applyTheme(dark);
+    };
+    router.register('/certificates', () => loadPage('certificates'));
+    router.register('/logs', () => loadPage('logs'));
     router.register('/dashboard', () => loadPage('dashboard'));
     router.register('/sites', () => loadPage('sites'));
     router.register('/sites/new', () => loadPage('site-edit'));
@@ -94,7 +108,9 @@
 
     async function checkAuth() {
         try {
+            const revision = router.revision;
             const resp = await api.getStatus();
+            if (revision !== router.revision) return;
             if (resp.code === 0) {
                 document.getElementById('headerUsername').textContent = resp.data.username || '';
                 if (!resp.data.initialized) {
@@ -116,6 +132,12 @@
         }
     }
 
+    for (const name of ['login', 'setup']) {
+        document.getElementById(name + 'Page').addEventListener('keydown', event => {
+            if (event.key === 'Enter' && event.target.matches('input') && !event.isComposing)
+                document.getElementById(name + 'Submit').click();
+        });
+    }
     router.init();
     checkAuth();
 })();
@@ -135,11 +157,17 @@ function statusBadge(status) {
         'expiring': ['即将过期', 'badge-warning'],
         'expired': ['已过期', 'badge-danger'],
     };
-    const [text, cls] = map[status] || [status, 'badge-info'];
+    const [text, cls] = map[status] || [escapeHtml(status || '未知'), 'badge-info'];
     return `<span class="badge ${cls}">${text}</span>`;
 }
 
 function escapeHtml(str) {
     if (!str) return '';
     return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function showLoadError(container, message) {
+    container.innerHTML = '<div class="error-msg" role="alert"></div><button class="btn btn-primary">重新加载</button>';
+    container.firstChild.textContent = message || '加载失败';
+    container.lastChild.onclick = () => router.handleRoute();
 }

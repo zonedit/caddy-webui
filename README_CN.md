@@ -21,7 +21,7 @@
 
 | 组件 | 技术 |
 |------|------|
-| 后端 | Go 1.21+，原生 `net/http` 标准库 |
+| 后端 | Go 1.25+，原生 `net/http` 标准库 |
 | 数据库 | SQLite3（嵌入式，CGO） |
 | 前端 | 原生 HTML5 + CSS3 + JavaScript（无框架） |
 | Caddy | v2，通过 Caddyfile + Admin API 管理 |
@@ -76,7 +76,7 @@ bash install.sh
 
 ### 从源码编译
 
-**前置条件**：Go 1.21+、GCC（CGO 编译需要）
+**前置条件**：Go 1.25+、GCC（CGO 编译需要）
 
 ```bash
 git clone https://github.com/caddy-webui/caddy-webui.git
@@ -193,3 +193,13 @@ admin_api = "http://localhost:2019"
 ## License
 
 [MIT](LICENSE)
+
+## 面板操作说明
+
+- 构建需要 Go 1.25 或更高版本和 GCC。运行 `CGO_ENABLED=1 go test -v ./...` 可测试 SQLite 和文件操作。将 `caddy` 加入 PATH 后，还会执行真实配置校验和模拟重载失败的回滚测试。
+- 站点管理支持按域名、代理目标、启用状态搜索。批量启停仅作用于本页勾选的站点，按顺序逐个提交。离开页面会停止发送后续请求，已成功的操作保留。
+- 路径路由支持逐行填写上游请求头，例如 `X-Source: webui`。配置会生成在对应的 `reverse_proxy` 块内。
+- 站点和证书变更可能从数据库重新生成整个 Caddyfile，手写配置请另行保存。服务控制中的重载读取磁盘上的文件。配置更新前会备份现有文件到同目录的 `.bak`，请保证面板进程可以写入此目录。
+- 自定义证书使用独立版本目录，旧版本保留以供恢复。请确保运行 Caddy 的账号有权读取所需证书和私钥。自动证书由 Caddy 维护，面板没有同步到期时间时显示未知。
+- 文件管理使用 `/opt/caddy-webui/www/<域名>/`。单文件最大 100 MiB，不覆盖同名文件，仅可删除文件和空目录。上传不会自动公开文件，提供静态访问仍需配置 Caddy。
+- 仪表盘在打开期间每 30 秒刷新，趋势保留当前页面会话最近 30 个采样点，刷新浏览器后清空。运行日志每 5 秒通过 `journalctl` 读取最近 100 条服务日志，需要 Linux systemd 和相应读取权限。
